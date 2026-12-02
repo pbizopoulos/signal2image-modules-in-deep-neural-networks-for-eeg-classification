@@ -1,8 +1,8 @@
 {
-  inputs.afairesi.url = "github:afairesi/flake-conventions";
+  inputs.flake-conventions.url = "github:afairesi/flake-conventions";
   outputs =
     inputs:
-    inputs.afairesi.lib.mkFlake {
+    inputs.flake-conventions.lib.mkFlake {
       inherit inputs;
       nixpkgs.config = {
         allowUnfree = true;

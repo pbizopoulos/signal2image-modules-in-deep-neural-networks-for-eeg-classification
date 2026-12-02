@@ -7,7 +7,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 from pathlib import Path
-from typing import cast
+from typing import cast, override
 
 import numpy as np
 import pandas as pd
@@ -19,13 +19,21 @@ from torch import nn
 from torch.nn import functional
 from torch.optim import Adam
 from torch.utils.data import DataLoader, Dataset
-from torchvision import models  # type: ignore[import-untyped]
+from torchvision import models
 
 RUNTIME_DIR = Path.home() / (
     "github.com/pbizopoulos/signal2image-modules-in-deep-neural-n"
     "etworks-for-eeg-classification/generate_paper/tmp"
 )
 _PARENT_PATH = Path(__file__).resolve().parent
+
+
+def _accuracy(correct: int, total: int) -> float:
+    """Compute classification accuracy for a nonempty evaluation set."""
+    if total == 0:
+        msg = "Cannot compute accuracy for an empty evaluation set"
+        raise ValueError(msg)
+    return 100 * correct / total
 
 
 class _Alexnet(nn.Module):
@@ -43,6 +51,7 @@ class _Alexnet(nn.Module):
         self.linear2 = nn.Linear(4096, 4096)
         self.linear3 = nn.Linear(4096, num_classes)
 
+    @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
         out = self.conv1(signal)
         out = self.relu(out)
@@ -64,7 +73,7 @@ class _Alexnet(nn.Module):
         out = self.dropout(out)
         out = self.linear2(out)
         out = self.relu(out)
-        output: torch.Tensor = self.linear3(out)
+        output: torch.Tensor = cast("torch.Tensor", self.linear3(out))
         return output
 
 
@@ -84,6 +93,7 @@ class _BasicBlock(nn.Module):
         self.bn2 = nn.BatchNorm1d(planes)
         self.downsample = downsample
 
+    @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
         identity = signal
         out = self.conv1(signal)
@@ -94,7 +104,7 @@ class _BasicBlock(nn.Module):
         if self.downsample is not None:
             identity = self.downsample(signal)
         out += identity
-        output: torch.Tensor = self.relu(out)
+        output: torch.Tensor = cast("torch.Tensor", self.relu(out))
         return output
 
 
@@ -117,6 +127,7 @@ class _Bottleneck(nn.Module):
         self.relu = nn.ReLU()
         self.downsample = downsample
 
+    @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
         identity = signal
         out = self.conv1(signal)
@@ -130,7 +141,7 @@ class _Bottleneck(nn.Module):
         if self.downsample is not None:
             identity = self.downsample(signal)
         out += identity
-        output: torch.Tensor = self.relu(out)
+        output: torch.Tensor = cast("torch.Tensor", self.relu(out))
         return output
 
 
@@ -145,12 +156,13 @@ class _CNNOneLayer(nn.Module):
         self.conv = nn.Conv1d(1, 8, 3, padding=2)
         self.model_base = _replace_last_layer(num_classes, model_base, model_name)
 
+    @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
         out = self.conv(signal)
         out.unsqueeze_(1)
         out = functional.interpolate(out, signal.shape[-1], mode="bilinear")
         out = torch.cat((out, out, out), 1)
-        output: torch.Tensor = self.model_base(out)
+        output: torch.Tensor = cast("torch.Tensor", self.model_base(out))
         return output
 
 
@@ -166,6 +178,7 @@ class _CNNTwoLayers(nn.Module):
         self.conv2 = nn.Conv1d(8, 16, 3, padding=2)
         self.model_base = _replace_last_layer(num_classes, model_base, model_name)
 
+    @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
         out = functional.relu(self.conv1(signal))
         out = functional.max_pool1d(out, 2)
@@ -173,7 +186,7 @@ class _CNNTwoLayers(nn.Module):
         out.unsqueeze_(1)
         out = functional.interpolate(out, signal.shape[-1], mode="bilinear")
         out = torch.cat((out, out, out), 1)
-        output: torch.Tensor = self.model_base(out)
+        output: torch.Tensor = cast("torch.Tensor", self.model_base(out))
         return output
 
 
@@ -223,6 +236,7 @@ class _DenseLayer(nn.Module):
             bias=False,
         )
 
+    @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
         hidden = self.conv1(self.relu1(self.norm1(signal)))
         new_features = self.conv2(self.relu2(self.norm2(hidden)))
@@ -280,11 +294,12 @@ class _DenseNet(nn.Module):
             elif isinstance(module, nn.Linear):
                 nn.init.constant_(module.bias, 0)
 
+    @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
         features = self.features(signal)
         out = functional.relu(features)
         out = functional.adaptive_avg_pool1d(out, 1).view(features.size(0), -1)
-        output: torch.Tensor = self.classifier(out)
+        output: torch.Tensor = cast("torch.Tensor", self.classifier(out))
         return output
 
 
@@ -297,6 +312,7 @@ class _LeNet2D(nn.Module):
         self.fc2 = nn.Linear(120, 84)
         self.fc3 = nn.Linear(84, 5)
 
+    @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
         out = functional.relu(self.conv1(signal))
         out = functional.max_pool2d(out, 2)
@@ -305,7 +321,7 @@ class _LeNet2D(nn.Module):
         out = out.view(out.size(0), -1)
         out = functional.relu(self.fc1(out))
         out = functional.relu(self.fc2(out))
-        output: torch.Tensor = self.fc3(out)
+        output: torch.Tensor = cast("torch.Tensor", self.fc3(out))
         return output
 
 
@@ -318,6 +334,7 @@ class _Lenet(nn.Module):
         self.fc2 = nn.Linear(120, 84)
         self.fc3 = nn.Linear(84, num_classes)
 
+    @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
         out = functional.relu(self.conv1(signal))
         out = functional.max_pool1d(out, 2)
@@ -326,7 +343,7 @@ class _Lenet(nn.Module):
         out = out.view(out.size(0), -1)
         out = functional.relu(self.fc1(out))
         out = functional.relu(self.fc2(out))
-        output: torch.Tensor = self.fc3(out)
+        output: torch.Tensor = cast("torch.Tensor", self.fc3(out))
         return output
 
 
@@ -380,6 +397,7 @@ class _ResNet(nn.Module):
         layers.extend(block(None, self.inplanes, planes) for _ in range(1, blocks))
         return nn.Sequential(*layers)
 
+    @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
         out = self.conv1(signal)
         out = self.bn1(out)
@@ -391,7 +409,7 @@ class _ResNet(nn.Module):
         out = self.layer4(out)
         out = self.avgpool(out)
         out = out.view(out.size(0), -1)
-        output: torch.Tensor = self.fc(out)
+        output: torch.Tensor = cast("torch.Tensor", self.fc(out))
         return output
 
 
@@ -409,6 +427,7 @@ class _SignalAsImage(nn.Module):
         self.signals_all_min = signals_all_min
         self.model_base = _replace_last_layer(num_classes, model_base, model_name)
 
+    @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
         signal = signal - self.signals_all_min
         signal = (
@@ -439,6 +458,7 @@ class _Spectrogram(nn.Module):
         super().__init__()
         self.model_base = _replace_last_layer(num_classes, model_base, model_name)
 
+    @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
         out = torch.zeros(signal.shape[0], 1, signal.shape[-1], signal.shape[-1]).to(
             signal.device,
@@ -506,6 +526,7 @@ class _UCIEpilepsy(Dataset[tuple[torch.Tensor, torch.Tensor]]):
         ).unsqueeze(1)
         self.target = torch.tensor(classes_all.iloc[rows].to_numpy()) - 1
 
+    @override
     def __getitem__(
         self,
         index: int,
@@ -559,10 +580,11 @@ class _VGG(nn.Module):
                 nn.init.normal_(module.weight, 0, 0.01)
                 nn.init.constant_(module.bias, 0)
 
+    @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
         out = self.features(signal)
         out = out.view(out.size(0), -1)
-        output: torch.Tensor = self.classifier(out)
+        output: torch.Tensor = cast("torch.Tensor", self.classifier(out))
         return output
 
 
@@ -792,7 +814,7 @@ def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
                     models_base_2d[model_base_name_index](),
                     model_name,
                 )
-            elif model_module_name == "cnn-two-layers":
+            else:
                 model = _CNNTwoLayers(
                     num_classes,
                     models_base_2d[model_base_name_index](),
@@ -800,6 +822,7 @@ def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
                 )
             model = model.to(device)
             optimizer = Adam(model.parameters())
+            model_file_name = RUNTIME_DIR / f"{model_name}.pt"
             accuracy_validation_best = -1.0
             for _ in range(num_epochs):
                 model.train()
@@ -821,14 +844,17 @@ def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
                         target = batch_target.to(device)
                         output = model(data)
                         prediction = output.argmax(dim=1)
-                        num_predictions_correct += sum(prediction == target).item()
+                        num_predictions_correct += int(
+                            (prediction == target).sum().item()
+                        )
                         num_predictions += output.shape[0]
                         loss = cross_entropy_loss(output, target)
                         loss_validation_sum += loss.item()
-                accuracy_validation = 100 * num_predictions_correct / num_predictions
+                accuracy_validation = _accuracy(
+                    num_predictions_correct, num_predictions
+                )
                 if accuracy_validation > accuracy_validation_best:
                     accuracy_validation_best = accuracy_validation
-                    model_file_name = RUNTIME_DIR / f"{model_name}.pt"
                     torch.save(model.state_dict(), model_file_name)
             model.load_state_dict(torch.load(model_file_name, weights_only=True))
             loss_test_sum = 0
@@ -841,11 +867,11 @@ def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
                     target = batch_target.to(device)
                     output = model(data)
                     prediction = output.argmax(dim=1)
-                    num_predictions_correct += sum(prediction == target).item()
+                    num_predictions_correct += int((prediction == target).sum().item())
                     num_predictions += output.shape[0]
                     loss = cross_entropy_loss(output, target)
                     loss_test_sum += loss.item()
-            accuracy_test = 100 * num_predictions_correct / num_predictions
+            accuracy_test = _accuracy(num_predictions_correct, num_predictions)
             accuracy_test_array[model_module_name_index, model_base_name_index] = (
                 accuracy_test
             )

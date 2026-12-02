@@ -2,7 +2,7 @@
 let
   python = pkgs.python3;
 in
-inputs.afairesi.lib.mkPythonPackage {
+inputs.flake-conventions.lib.mkPythonPackage {
   inherit pkgs;
   executable = true;
   makeWrapperArgs = [
