@@ -4,6 +4,10 @@
     inputs:
     inputs.flake-conventions.lib.mkFlake {
       inherit inputs;
+      artifacts = {
+        packages.generate_paper = [ "ms.pdf" ];
+        repository = "github.com/pbizopoulos/signal2image-modules-in-deep-neural-networks-for-eeg-classification";
+      };
       nixpkgs.config = {
         allowUnfree = true;
         cudaSupport = true;

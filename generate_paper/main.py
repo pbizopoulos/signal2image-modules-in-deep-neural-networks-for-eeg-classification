@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -21,9 +22,15 @@ from torch.optim import Adam
 from torch.utils.data import DataLoader, Dataset
 from torchvision import models
 
-RUNTIME_DIR = Path.home() / (
-    "github.com/pbizopoulos/signal2image-modules-in-deep-neural-n"
-    "etworks-for-eeg-classification/generate_paper/tmp"
+RUNTIME_DIR = Path(
+    os.environ.get(
+        "FLAKE_ARTIFACT_DIR",
+        Path.home()
+        / (
+            "github.com/pbizopoulos/signal2image-modules-in-deep-neural-n"
+            "etworks-for-eeg-classification/generate_paper/tmp"
+        ),
+    )
 )
 _PARENT_PATH = Path(__file__).resolve().parent
 
