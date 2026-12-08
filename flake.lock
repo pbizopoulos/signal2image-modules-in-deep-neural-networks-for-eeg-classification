@@ -6,11 +6,11 @@
         "treefmt-nix": "treefmt-nix"
       },
       "locked": {
-        "lastModified": 1796371096,
-        "narHash": "sha256-GzOLz0KYatZCBzhFcnxhTkux4PwrZwbVaRc/f4G8574=",
+        "lastModified": 1796757706,
+        "narHash": "sha256-J5NE8T5bkonZmJPb/tukzfoWPSZ0LGxiSC4MhhuCAWs=",
         "owner": "afairesi",
         "repo": "flake-conventions",
-        "rev": "780c63549423311d8c122c6b074340243084f896",
+        "rev": "6da8b3512d76dc6b27ab1f4918277e3f9c339dc1",
         "type": "github"
       },
       "original": {
@@ -48,11 +48,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796276933,
-        "narHash": "sha256-E2C564piKu5af5zZVZh2xQjz/eH45Dj8o8xRGfzT5L0=",
+        "lastModified": 1796678579,
+        "narHash": "sha256-2Q/NnIZQfZPvRPTXRUA0+3CCPJ8MvgqtYmSM3Q+wz0s=",
         "owner": "numtide",
         "repo": "treefmt-nix",
-        "rev": "6a8b297e5511e51b6da5b6c72de8ff85aba1dcaf",
+        "rev": "a6b1779a5e91ce6f4533c1dba3317c5f2d71510a",
         "type": "github"
       },
       "original": {
