@@ -84,6 +84,17 @@ class _Alexnet(nn.Module):
         return output
 
 
+def _conv3x3(in_planes: int, out_planes: int, stride: int = 1) -> nn.Module:
+    return nn.Conv1d(
+        in_planes,
+        out_planes,
+        kernel_size=3,
+        stride=stride,
+        padding=1,
+        bias=False,
+    )
+
+
 class _BasicBlock(nn.Module):
     def __init__(
         self,
@@ -113,6 +124,10 @@ class _BasicBlock(nn.Module):
         out += identity
         output: torch.Tensor = cast("torch.Tensor", self.relu(out))
         return output
+
+
+def _conv1x1(in_planes: int, out_planes: int, stride: int = 1) -> nn.Module:
+    return nn.Conv1d(in_planes, out_planes, kernel_size=1, stride=stride, bias=False)
 
 
 class _Bottleneck(nn.Module):
@@ -150,6 +165,30 @@ class _Bottleneck(nn.Module):
         out += identity
         output: torch.Tensor = cast("torch.Tensor", self.relu(out))
         return output
+
+
+def _replace_last_layer(
+    num_classes: int,
+    model_base: nn.Module,
+    model_name: str,
+) -> nn.Module:
+    if model_name.startswith(("alexnet", "vgg")):
+        classifier = cast("nn.Sequential", model_base.classifier)
+        classifier[-1] = nn.Linear(
+            cast("nn.Linear", classifier[-1]).in_features,
+            num_classes,
+        )
+    elif model_name.startswith("resnet"):
+        model_base.fc = nn.Linear(
+            cast("nn.Linear", model_base.fc).in_features,
+            num_classes,
+        )
+    elif model_name.startswith("densenet"):
+        model_base.classifier = nn.Linear(
+            cast("nn.Linear", model_base.classifier).in_features,
+            num_classes,
+        )
+    return model_base
 
 
 class _CNNOneLayer(nn.Module):
@@ -197,24 +236,6 @@ class _CNNTwoLayers(nn.Module):
         return output
 
 
-class _DenseBlock(nn.Sequential):
-    def __init__(
-        self,
-        bn_size: int,
-        growth_rate: int,
-        num_input_features: int,
-        num_layers: int,
-    ) -> None:
-        super().__init__()
-        for index in range(num_layers):
-            layer = _DenseLayer(
-                bn_size,
-                growth_rate,
-                num_input_features + index * growth_rate,
-            )
-            self.add_module(f"denselayer{index + 1}", layer)
-
-
 class _DenseLayer(nn.Module):
     def __init__(
         self,
@@ -248,6 +269,46 @@ class _DenseLayer(nn.Module):
         hidden = self.conv1(self.relu1(self.norm1(signal)))
         new_features = self.conv2(self.relu2(self.norm2(hidden)))
         return torch.cat([signal, new_features], 1)
+
+
+class _DenseBlock(nn.Sequential):
+    def __init__(
+        self,
+        bn_size: int,
+        growth_rate: int,
+        num_input_features: int,
+        num_layers: int,
+    ) -> None:
+        super().__init__()
+        for index in range(num_layers):
+            layer = _DenseLayer(
+                bn_size,
+                growth_rate,
+                num_input_features + index * growth_rate,
+            )
+            self.add_module(f"denselayer{index + 1}", layer)
+
+
+class _Transition(nn.Sequential):
+    def __init__(
+        self,
+        num_input_features: int,
+        num_output_features: int,
+    ) -> None:
+        super().__init__()
+        self.add_module("norm", nn.BatchNorm1d(num_input_features))
+        self.add_module("relu", nn.ReLU())
+        self.add_module(
+            "conv",
+            nn.Conv1d(
+                num_input_features,
+                num_output_features,
+                kernel_size=1,
+                stride=1,
+                bias=False,
+            ),
+        )
+        self.add_module("pool", nn.AvgPool1d(kernel_size=2, stride=2))
 
 
 class _DenseNet(nn.Module):
@@ -355,6 +416,25 @@ class _Lenet(nn.Module):
 
 
 class _ResNet(nn.Module):
+    def _make_layer(
+        self,
+        block: type[_BasicBlock | _Bottleneck],
+        blocks: int,
+        expansion: int,
+        planes: int,
+        stride: int = 1,
+    ) -> nn.Module:
+        downsample = None
+        if stride != 1 or self.inplanes != planes * expansion:
+            downsample = nn.Sequential(
+                _conv1x1(self.inplanes, planes * expansion, stride),
+                nn.BatchNorm1d(planes * expansion),
+            )
+        layers = [block(downsample, self.inplanes, planes, stride)]
+        self.inplanes = planes * expansion
+        layers.extend(block(None, self.inplanes, planes) for _ in range(1, blocks))
+        return nn.Sequential(*layers)
+
     def __init__(
         self,
         block: type[_BasicBlock | _Bottleneck],
@@ -384,25 +464,6 @@ class _ResNet(nn.Module):
             elif isinstance(module, nn.BatchNorm1d):
                 nn.init.constant_(module.weight, 1)
                 nn.init.constant_(module.bias, 0)
-
-    def _make_layer(
-        self,
-        block: type[_BasicBlock | _Bottleneck],
-        blocks: int,
-        expansion: int,
-        planes: int,
-        stride: int = 1,
-    ) -> nn.Module:
-        downsample = None
-        if stride != 1 or self.inplanes != planes * expansion:
-            downsample = nn.Sequential(
-                _conv1x1(self.inplanes, planes * expansion, stride),
-                nn.BatchNorm1d(planes * expansion),
-            )
-        layers = [block(downsample, self.inplanes, planes, stride)]
-        self.inplanes = planes * expansion
-        layers.extend(block(None, self.inplanes, planes) for _ in range(1, blocks))
-        return nn.Sequential(*layers)
 
     @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
@@ -488,28 +549,6 @@ class _Spectrogram(nn.Module):
         return cast("torch.Tensor", self.model_base(out))
 
 
-class _Transition(nn.Sequential):
-    def __init__(
-        self,
-        num_input_features: int,
-        num_output_features: int,
-    ) -> None:
-        super().__init__()
-        self.add_module("norm", nn.BatchNorm1d(num_input_features))
-        self.add_module("relu", nn.ReLU())
-        self.add_module(
-            "conv",
-            nn.Conv1d(
-                num_input_features,
-                num_output_features,
-                kernel_size=1,
-                stride=1,
-                bias=False,
-            ),
-        )
-        self.add_module("pool", nn.AvgPool1d(kernel_size=2, stride=2))
-
-
 class _UCIEpilepsy(Dataset[tuple[torch.Tensor, torch.Tensor]]):
     def __init__(
         self,
@@ -545,6 +584,20 @@ class _UCIEpilepsy(Dataset[tuple[torch.Tensor, torch.Tensor]]):
 
 
 class _VGG(nn.Module):
+    def _initialize_weights(self) -> None:
+        for module in self.modules():
+            if isinstance(module, nn.Conv1d):
+                nn.init.kaiming_normal_(
+                    module.weight,
+                    mode="fan_out",
+                    nonlinearity="relu",
+                )
+                if module.bias is not None:
+                    nn.init.constant_(module.bias, 0)
+            elif isinstance(module, nn.Linear):
+                nn.init.normal_(module.weight, 0, 0.01)
+                nn.init.constant_(module.bias, 0)
+
     def __init__(self, num_classes: int, block_depths: tuple[int, ...]) -> None:
         super().__init__()
         layers: list[nn.Module] = []
@@ -573,41 +626,12 @@ class _VGG(nn.Module):
         )
         self._initialize_weights()
 
-    def _initialize_weights(self) -> None:
-        for module in self.modules():
-            if isinstance(module, nn.Conv1d):
-                nn.init.kaiming_normal_(
-                    module.weight,
-                    mode="fan_out",
-                    nonlinearity="relu",
-                )
-                if module.bias is not None:
-                    nn.init.constant_(module.bias, 0)
-            elif isinstance(module, nn.Linear):
-                nn.init.normal_(module.weight, 0, 0.01)
-                nn.init.constant_(module.bias, 0)
-
     @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
         out = self.features(signal)
         out = out.view(out.size(0), -1)
         output: torch.Tensor = cast("torch.Tensor", self.classifier(out))
         return output
-
-
-def _conv1x1(in_planes: int, out_planes: int, stride: int = 1) -> nn.Module:
-    return nn.Conv1d(in_planes, out_planes, kernel_size=1, stride=stride, bias=False)
-
-
-def _conv3x3(in_planes: int, out_planes: int, stride: int = 1) -> nn.Module:
-    return nn.Conv1d(
-        in_planes,
-        out_planes,
-        kernel_size=3,
-        stride=stride,
-        padding=1,
-        bias=False,
-    )
 
 
 def _densenet121(num_classes: int) -> nn.Module:
@@ -646,30 +670,6 @@ def _densenet201(num_classes: int) -> nn.Module:
     )
 
 
-def _replace_last_layer(
-    num_classes: int,
-    model_base: nn.Module,
-    model_name: str,
-) -> nn.Module:
-    if model_name.startswith(("alexnet", "vgg")):
-        classifier = cast("nn.Sequential", model_base.classifier)
-        classifier[-1] = nn.Linear(
-            cast("nn.Linear", classifier[-1]).in_features,
-            num_classes,
-        )
-    elif model_name.startswith("resnet"):
-        model_base.fc = nn.Linear(
-            cast("nn.Linear", model_base.fc).in_features,
-            num_classes,
-        )
-    elif model_name.startswith("densenet"):
-        model_base.classifier = nn.Linear(
-            cast("nn.Linear", model_base.classifier).in_features,
-            num_classes,
-        )
-    return model_base
-
-
 def _resnet101(num_classes: int) -> nn.Module:
     return _ResNet(_Bottleneck, num_classes, expansion=4, layers=[3, 4, 23, 3])
 
@@ -704,6 +704,21 @@ def _vgg16(num_classes: int) -> nn.Module:
 
 def _vgg19(num_classes: int) -> nn.Module:
     return _VGG(num_classes, (2, 2, 4, 4, 4))
+
+
+def _compile_manuscript() -> None:
+    """Copy and compile the manuscript after generating its artifacts."""
+    for filename in ("ms.tex", "ms.bib"):
+        shutil.copy2(_PARENT_PATH / filename, RUNTIME_DIR / filename)
+    latexmk = shutil.which("latexmk")
+    if latexmk is None:
+        message = "latexmk is required to compile the manuscript"
+        raise RuntimeError(message)
+    subprocess.run(  # noqa: S603
+        [latexmk, "-pdf", "ms.tex"],
+        cwd=RUNTIME_DIR,
+        check=True,
+    )
 
 
 def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
@@ -969,21 +984,6 @@ def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
         plt.imsave(RUNTIME_DIR / f"cnn-{class_name}.png", data, cmap="gray")
         plt.close()
     _compile_manuscript()
-
-
-def _compile_manuscript() -> None:
-    """Copy and compile the manuscript after generating its artifacts."""
-    for filename in ("ms.tex", "ms.bib"):
-        shutil.copy2(_PARENT_PATH / filename, RUNTIME_DIR / filename)
-    latexmk = shutil.which("latexmk")
-    if latexmk is None:
-        message = "latexmk is required to compile the manuscript"
-        raise RuntimeError(message)
-    subprocess.run(  # noqa: S603
-        [latexmk, "-pdf", "ms.tex"],
-        cwd=RUNTIME_DIR,
-        check=True,
-    )
 
 
 if __name__ == "__main__":
