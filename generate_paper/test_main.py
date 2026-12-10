@@ -18,7 +18,7 @@ _EXPECTED_MS_PDF_SHA256 = (
 )
 
 
-def test_manuscript_pdf_must_match_the_expected_sha256_digest(
+def test_manuscript_pdf_should_match_the_expected_sha256_digest(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
