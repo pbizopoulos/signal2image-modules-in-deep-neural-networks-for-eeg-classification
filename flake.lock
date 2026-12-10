@@ -6,11 +6,11 @@
         "treefmt-nix": "treefmt-nix"
       },
       "locked": {
-        "lastModified": 1796816549,
-        "narHash": "sha256-iWQLlmkxc2pGiwFqxGIYY+N73zfb61iunDPSnCdrsTU=",
+        "lastModified": 1796910595,
+        "narHash": "sha256-o0iLS4DqiMsrEy4R6skWomsJxwAA0ApurmfVkNj77AE=",
         "owner": "afairesi",
         "repo": "flake-conventions",
-        "rev": "8b0395393a1d6b4fbb66cdee6c2c185df6c59362",
+        "rev": "073bc3cd09caa34ec7cf337366b7b0104ae99f25",
         "type": "github"
       },
       "original": {
