@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from functools import partial
 from pathlib import Path
 from typing import cast, override
 
@@ -19,7 +20,7 @@ from scipy.signal import spectrogram
 from torch import nn
 from torch.nn import functional
 from torch.optim import Adam
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, TensorDataset
 from torchvision import models
 
 RUNTIME_DIR = Path(
@@ -481,6 +482,30 @@ class _ResNet(nn.Module):
         return output
 
 
+def _signal_image(signal: torch.Tensor, minimum: int, maximum: int) -> torch.Tensor:
+    """Rasterize each signal in the batch using one pixel per time step."""
+    batch, _, length = signal.shape
+    levels = (length * (signal[:, 0] - minimum) / (maximum - minimum)).floor().long()
+    image = torch.zeros(batch, 1, length, length, device=signal.device)
+    samples = torch.arange(batch, device=signal.device)[:, None]
+    columns = torch.arange(length, device=signal.device)
+    image[samples, 0, length - 1 - levels, columns] = 255
+    return image
+
+
+def _spectrogram(signal: torch.Tensor) -> torch.Tensor:
+    """Compute magnitude spectra along the last axis for all input signals."""
+    _, _, magnitudes = spectrogram(
+        signal.cpu().numpy(),
+        fs=signal.shape[-1],
+        noverlap=4,
+        nperseg=8,
+        nfft=64,
+        mode="magnitude",
+    )
+    return torch.from_numpy(magnitudes)
+
+
 class _SignalAsImage(nn.Module):
     def __init__(
         self,
@@ -497,21 +522,7 @@ class _SignalAsImage(nn.Module):
 
     @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
-        signal = signal - self.signals_all_min
-        signal = (
-            signal.shape[-1] * signal / (self.signals_all_max - self.signals_all_min)
-        )
-        signal = signal.floor().long()
-        out = torch.zeros(signal.shape[0], 1, signal.shape[-1], signal.shape[-1]).to(
-            signal.device,
-        )
-        for index, _element in enumerate(signal):
-            out[
-                index,
-                0,
-                signal.shape[-1] - 1 - signal[index, 0, :],
-                range(signal.shape[-1]),
-            ] = 255
+        out = _signal_image(signal, self.signals_all_min, self.signals_all_max)
         out = torch.cat((out, out, out), 1)
         return cast("torch.Tensor", self.model_base(out))
 
@@ -528,28 +539,14 @@ class _Spectrogram(nn.Module):
 
     @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
-        out = torch.zeros(signal.shape[0], 1, signal.shape[-1], signal.shape[-1]).to(
-            signal.device,
-        )
-        for index, signal_element in enumerate(signal):
-            _f_array, _t_array, spectrogram_array = spectrogram(
-                signal_element.cpu(),
-                fs=signal_element.shape[-1],
-                noverlap=4,
-                nperseg=8,
-                nfft=64,
-                mode="magnitude",
-            )
-            out[index, 0] = functional.interpolate(
-                torch.tensor(spectrogram_array).unsqueeze(0),
-                signal_element.shape[-1],
-                mode="bilinear",
-            )
+        out = functional.interpolate(
+            _spectrogram(signal), signal.shape[-1], mode="bilinear"
+        ).to(signal.device)
         out = torch.cat((out, out, out), 1)
         return cast("torch.Tensor", self.model_base(out))
 
 
-class _UCIEpilepsy(Dataset[tuple[torch.Tensor, torch.Tensor]]):
+class _UCIEpilepsy(TensorDataset):
     def __init__(
         self,
         num_samples: int,
@@ -567,20 +564,12 @@ class _UCIEpilepsy(Dataset[tuple[torch.Tensor, torch.Tensor]]):
             "validation": slice(last_train_index, last_validation_index),
             "test": slice(last_validation_index, None),
         }[train_validation_test]
-        self.data = torch.tensor(
-            signals_all.iloc[rows].to_numpy(), dtype=torch.float
-        ).unsqueeze(1)
-        self.target = torch.tensor(classes_all.iloc[rows].to_numpy()) - 1
-
-    @override
-    def __getitem__(
-        self,
-        index: int,
-    ) -> tuple[torch.Tensor, torch.Tensor]:
-        return (self.data[index], self.target[index])
-
-    def __len__(self) -> int:
-        return self.target.shape[0]
+        super().__init__(
+            torch.tensor(
+                signals_all.iloc[rows].to_numpy(), dtype=torch.float
+            ).unsqueeze(1),
+            torch.tensor(classes_all.iloc[rows].to_numpy()) - 1,
+        )
 
 
 class _VGG(nn.Module):
@@ -753,73 +742,44 @@ def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
     )
     dataloader_test = DataLoader(dataset=uci_epilepsy_test, batch_size=batch_size)
     cross_entropy_loss = nn.CrossEntropyLoss()
-    model_base_names = [
-        "lenet",
-        "alexnet",
-        "vgg11",
-        "vgg13",
-        "vgg16",
-        "vgg19",
-        "resnet18",
-        "resnet34",
-        "resnet50",
-        "resnet101",
-        "resnet152",
-        "densenet121",
-        "densenet161",
-        "densenet169",
-        "densenet201",
-    ]
-    models_base_1d = [
-        _Lenet,
-        _Alexnet,
-        _vgg11,
-        _vgg13,
-        _vgg16,
-        _vgg19,
-        _resnet18,
-        _resnet34,
-        _resnet50,
-        _resnet101,
-        _resnet152,
-        _densenet121,
-        _densenet161,
-        _densenet169,
-        _densenet201,
-    ]
-    models_base_2d = [
-        _LeNet2D,
-        models.alexnet,
-        models.vgg11,
-        models.vgg13,
-        models.vgg16,
-        models.vgg19,
-        models.resnet18,
-        models.resnet34,
-        models.resnet50,
-        models.resnet101,
-        models.resnet152,
-        models.densenet121,
-        models.densenet161,
-        models.densenet169,
-        models.densenet201,
-    ]
+    models_base_1d = {
+        "lenet": _Lenet,
+        "alexnet": _Alexnet,
+        "vgg11": _vgg11,
+        "vgg13": _vgg13,
+        "vgg16": _vgg16,
+        "vgg19": _vgg19,
+        "resnet18": _resnet18,
+        "resnet34": _resnet34,
+        "resnet50": _resnet50,
+        "resnet101": _resnet101,
+        "resnet152": _resnet152,
+        "densenet121": _densenet121,
+        "densenet161": _densenet161,
+        "densenet169": _densenet169,
+        "densenet201": _densenet201,
+    }
     if smoke:
-        model_base_names = ["alexnet"]
-        models_base_1d = [_Alexnet]
-        models_base_2d = [models.alexnet]
-    accuracy_test_array = np.zeros((5, len(model_base_names)))
-    for model_base_name_index, model_base_name in enumerate(model_base_names):
+        models_base_1d = {"alexnet": _Alexnet}
+    accuracy_test_array = np.zeros((5, len(models_base_1d)))
+    for model_base_name_index, (model_base_name, model_1d) in enumerate(
+        models_base_1d.items()
+    ):
+        model_2d = (
+            _LeNet2D
+            if model_base_name == "lenet"
+            else partial(models.get_model, model_base_name)
+        )
         for model_module_name_index, model_module_name in enumerate(
             ["1D", "signal-as-image", "spectrogram", "cnn-one-layer", "cnn-two-layers"],
         ):
             model_name = f"{model_base_name}-{model_module_name}"
             if model_module_name == "1D":
-                model = models_base_1d[model_base_name_index](num_classes)
+                model = model_1d(num_classes)
             elif model_module_name == "signal-as-image":
                 model = _SignalAsImage(
                     num_classes,
-                    models_base_2d[model_base_name_index](),
+                    model_2d(),
                     model_name,
                     signals_all_max,
                     signals_all_min,
@@ -827,19 +787,19 @@ def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
             elif model_module_name == "spectrogram":
                 model = _Spectrogram(
                     num_classes,
-                    models_base_2d[model_base_name_index](),
+                    model_2d(),
                     model_name,
                 )
             elif model_module_name == "cnn-one-layer":
                 model = _CNNOneLayer(
                     num_classes,
-                    models_base_2d[model_base_name_index](),
+                    model_2d(),
                     model_name,
                 )
             else:
                 model = _CNNTwoLayers(
                     num_classes,
-                    models_base_2d[model_base_name_index](),
+                    model_2d(),
                     model_name,
                 )
             model = model.to(device)
@@ -908,7 +868,7 @@ def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
             "2D, one layer CNN",
             "2D, two layer CNN",
         ],
-        columns=model_base_names,
+        columns=list(models_base_1d),
     ).style
     styler.format(precision=1)
     styler.highlight_max(props="bfseries: ;")
@@ -936,14 +896,8 @@ def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
         plt.ylim((-1000, 1000))
         plt.savefig(RUNTIME_DIR / f"signal-{class_name}.png")
         plt.close()
-        signals_all_min = -1000
-        signals_all_max = 1000
-        signal = signals_all[signal_index] - signals_all_min
-        signal = signals_all.shape[-1] * signal / (signals_all_max - signals_all_min)
-        signal = signal.squeeze(0).floor().long()
-        data = torch.zeros(signals_all.shape[-1], signals_all.shape[-1])
-        for index in range(signals_all.shape[-1]):
-            data[signals_all.shape[-1] - 1 - signal[index], index] = 255
+        signal = signals_all[signal_index]
+        data = _signal_image(signal.unsqueeze(0), -1000, 1000)[0, 0]
         plt.figure()
         plt.imsave(
             RUNTIME_DIR / f"signal-as-image-{class_name}.png",
@@ -951,14 +905,7 @@ def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
             cmap="gray",
         )
         plt.close()
-        _f_array, _t_array, spectrogram_array = spectrogram(
-            signals_all[signal_index],
-            fs=signals_all.shape[-1],
-            noverlap=4,
-            nperseg=8,
-            nfft=64,
-            mode="magnitude",
-        )
+        spectrogram_array = _spectrogram(signal).numpy()
         data = np.array(
             Image.fromarray(spectrogram_array[0]).resize(
                 (signals_all.shape[-1], signals_all.shape[-1]),
