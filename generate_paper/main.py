@@ -5,8 +5,6 @@
 from __future__ import annotations
 
 import os
-import shutil
-import subprocess
 from functools import partial
 from pathlib import Path
 from typing import cast, override
@@ -14,6 +12,7 @@ from typing import cast, override
 import numpy as np
 import pandas as pd
 import torch
+from manuscript import compile_pdf
 from matplotlib import pyplot as plt
 from PIL import Image
 from scipy.signal import spectrogram
@@ -695,21 +694,6 @@ def _vgg19(num_classes: int) -> nn.Module:
     return _VGG(num_classes, (2, 2, 4, 4, 4))
 
 
-def _compile_manuscript() -> None:
-    """Copy and compile the manuscript after generating its artifacts."""
-    for filename in ("ms.tex", "ms.bib"):
-        shutil.copy2(_PARENT_PATH / filename, RUNTIME_DIR / filename)
-    latexmk = shutil.which("latexmk")
-    if latexmk is None:
-        message = "latexmk is required to compile the manuscript"
-        raise RuntimeError(message)
-    subprocess.run(  # noqa: S603
-        [latexmk, "-pdf", "ms.tex"],
-        cwd=RUNTIME_DIR,
-        check=True,
-    )
-
-
 def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
     """Train EEG classification models and generate corresponding images and tables."""
     RUNTIME_DIR.mkdir(exist_ok=True, parents=True)
@@ -930,7 +914,7 @@ def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
         plt.figure()
         plt.imsave(RUNTIME_DIR / f"cnn-{class_name}.png", data, cmap="gray")
         plt.close()
-    _compile_manuscript()
+    compile_pdf(_PARENT_PATH, RUNTIME_DIR)
 
 
 if __name__ == "__main__":

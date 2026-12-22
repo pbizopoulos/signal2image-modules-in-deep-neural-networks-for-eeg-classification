@@ -5,12 +5,6 @@ in
 inputs.flake-conventions.lib.mkPythonPackage {
   inherit pkgs;
   executable = true;
-  makeWrapperArgs = [
-    "--prefix"
-    "PATH"
-    ":"
-    (pkgs.lib.makeBinPath [ pkgs.texliveFull ])
-  ];
   meta = {
     description = "Signal2Image Modules in Deep Neural Networks for EEG Classification";
     homepage = "https://arxiv.org/abs/1904.13216";
@@ -19,11 +13,11 @@ inputs.flake-conventions.lib.mkPythonPackage {
     '';
   };
   nativeCheckInputs = [
-    pkgs.texliveFull
     python.pkgs.pandas-stubs
     python.pkgs.scipy-stubs
   ];
   propagatedBuildInputs = [
+    inputs.flake-conventions.packages.${pkgs.stdenv.hostPlatform.system}.manuscript
     python.pkgs.jinja2
     python.pkgs.matplotlib
     python.pkgs.numpy
