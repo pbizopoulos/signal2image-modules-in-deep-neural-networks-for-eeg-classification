@@ -1,10 +1,16 @@
-{ inputs, pkgs, ... }:
-let
-  python = pkgs.python3;
-in
-inputs.flake-conventions.lib.mkPythonPackage {
-  inherit pkgs;
-  executable = true;
+{ conventions, pythonPackages, ... }:
+{
+  builder = "python";
+  dependencies = [
+    conventions.manuscript
+    pythonPackages.jinja2
+    pythonPackages.matplotlib
+    pythonPackages.numpy
+    pythonPackages.pandas
+    pythonPackages.scipy
+    pythonPackages.torch
+    pythonPackages.torchvision
+  ];
   meta = {
     description = "Signal2Image Modules in Deep Neural Networks for EEG Classification";
     homepage = "https://arxiv.org/abs/1904.13216";
@@ -12,19 +18,8 @@ inputs.flake-conventions.lib.mkPythonPackage {
       Publication: https://ieeexplore.ieee.org/abstract/document/8856620/
     '';
   };
-  nativeCheckInputs = [
-    python.pkgs.pandas-stubs
-    python.pkgs.scipy-stubs
+  testInputs = [
+    pythonPackages.pandas-stubs
+    pythonPackages.scipy-stubs
   ];
-  propagatedBuildInputs = [
-    inputs.flake-conventions.packages.${pkgs.stdenv.hostPlatform.system}.manuscript
-    python.pkgs.jinja2
-    python.pkgs.matplotlib
-    python.pkgs.numpy
-    python.pkgs.pandas
-    python.pkgs.scipy
-    python.pkgs.torch
-    python.pkgs.torchvision
-  ];
-  src = ./.;
 }

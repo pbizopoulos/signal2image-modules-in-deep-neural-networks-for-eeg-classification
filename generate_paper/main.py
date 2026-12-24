@@ -4,13 +4,13 @@
 
 from __future__ import annotations
 
-import os
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, cast, override
 
 import pandas as pd
 import torch
+from flake_artifacts import artifact_directory
 from manuscript import compile_pdf
 from matplotlib import pyplot as plt
 from scipy.signal import spectrogram
@@ -23,16 +23,7 @@ from torchvision import models
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-RUNTIME_DIR = Path(
-    os.environ.get(
-        "FLAKE_ARTIFACT_DIR",
-        Path.home()
-        / (
-            "github.com/pbizopoulos/signal2image-modules-in-deep-neural-n"
-            "etworks-for-eeg-classification/generate_paper/tmp"
-        ),
-    )
-)
+RUNTIME_DIR = artifact_directory(__file__)
 _PARENT_PATH = Path(__file__).resolve().parent
 _CLASSES = (
     ("epilepsy", "Epilepsy"),

@@ -3,15 +3,16 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import torch
-from manuscript import check_pdf
+from flake_artifacts import verify_file
 
 import generate_paper
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     import pytest
 
 
@@ -21,16 +22,15 @@ _EXPECTED_MS_PDF_SHA256 = (
 
 
 def test_manuscript_pdf_should_match_the_expected_sha256_digest(
-    tmp_path: Path,
+    artifact_dir: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Generate the manuscript and compare its bytes with the pinned baseline."""
-    output = tmp_path / generate_paper.RUNTIME_DIR.relative_to(Path.home())
-    monkeypatch.setattr(generate_paper, "RUNTIME_DIR", output)
-    repository = "signal2image-modules-in-deep-neural-networks-for-eeg-classification"
-    pdf = tmp_path / "github.com/pbizopoulos" / repository / "generate_paper/tmp/ms.pdf"
-    check_pdf(
-        lambda: generate_paper.main(smoke=True), tmp_path, pdf, _EXPECTED_MS_PDF_SHA256
+    monkeypatch.setattr(generate_paper, "RUNTIME_DIR", artifact_dir)
+    generate_paper.main(smoke=True)
+    verify_file(
+        artifact_dir / "ms.pdf",
+        _EXPECTED_MS_PDF_SHA256,
     )
 
 
