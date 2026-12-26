@@ -6,11 +6,11 @@
         "treefmt-nix": "treefmt-nix"
       },
       "locked": {
-        "lastModified": 1798037020,
-        "narHash": "sha256-Qf9y5BFHCD0i5IJdhCoye6RAwkxnXx8xlczf6rK8vFo=",
+        "lastModified": 1798316860,
+        "narHash": "sha256-mkfXJ3A6g3G0teqXx7CGR3OPpAC/50u7RYzRbce6ENo=",
         "owner": "afairesi",
         "repo": "flake-conventions",
-        "rev": "cbe282c99aa407e801d73e2bb90ff9e589735f7d",
+        "rev": "e4a62d63ffb1ae28d99c487198b41027b5b61dbd",
         "type": "github"
       },
       "original": {
@@ -30,8 +30,8 @@
       },
       "original": {
         "owner": "NixOS",
-        "ref": "nixos-unstable",
         "repo": "nixpkgs",
+        "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
         "type": "github"
       }
     },
