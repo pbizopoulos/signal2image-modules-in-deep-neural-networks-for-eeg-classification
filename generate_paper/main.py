@@ -35,8 +35,19 @@ RUNTIME_DIR = Path(
 _PARENT_PATH = Path(__file__).resolve().parent
 
 
-def _accuracy(correct: int, total: int) -> float:
+def _accuracy(
+    model: nn.Module,
+    loader: DataLoader[tuple[torch.Tensor, ...]],
+    device: torch.device,
+) -> float:
     """Compute classification accuracy for a nonempty evaluation set."""
+    correct = total = 0
+    model.eval()
+    with torch.no_grad():
+        for data, target in loader:
+            predictions = model(data.to(device)).argmax(dim=1)
+            correct += int((predictions == target.to(device)).sum().item())
+            total += predictions.shape[0]
     if total == 0:
         msg = "Cannot compute accuracy for an empty evaluation set"
         raise ValueError(msg)
@@ -316,8 +327,8 @@ class _DenseNet(nn.Module):
         self,
         block_config: tuple[int, ...],
         num_classes: int,
-        growth_rate: int,
-        num_init_features: int,
+        growth_rate: int = 32,
+        num_init_features: int = 64,
     ) -> None:
         super().__init__()
         bn_size = 4
@@ -622,78 +633,6 @@ class _VGG(nn.Module):
         return output
 
 
-def _densenet121(num_classes: int) -> nn.Module:
-    return _DenseNet(
-        block_config=(6, 12, 24, 16),
-        num_classes=num_classes,
-        growth_rate=32,
-        num_init_features=64,
-    )
-
-
-def _densenet161(num_classes: int) -> nn.Module:
-    return _DenseNet(
-        block_config=(6, 12, 36, 24),
-        num_classes=num_classes,
-        growth_rate=48,
-        num_init_features=96,
-    )
-
-
-def _densenet169(num_classes: int) -> nn.Module:
-    return _DenseNet(
-        block_config=(6, 12, 32, 32),
-        num_classes=num_classes,
-        growth_rate=32,
-        num_init_features=64,
-    )
-
-
-def _densenet201(num_classes: int) -> nn.Module:
-    return _DenseNet(
-        block_config=(6, 12, 48, 32),
-        num_classes=num_classes,
-        growth_rate=32,
-        num_init_features=64,
-    )
-
-
-def _resnet101(num_classes: int) -> nn.Module:
-    return _ResNet(_Bottleneck, num_classes, expansion=4, layers=[3, 4, 23, 3])
-
-
-def _resnet152(num_classes: int) -> nn.Module:
-    return _ResNet(_Bottleneck, num_classes, expansion=4, layers=[3, 8, 36, 3])
-
-
-def _resnet18(num_classes: int) -> nn.Module:
-    return _ResNet(_BasicBlock, num_classes, expansion=1, layers=[2, 2, 2, 2])
-
-
-def _resnet34(num_classes: int) -> nn.Module:
-    return _ResNet(_BasicBlock, num_classes, expansion=1, layers=[3, 4, 6, 3])
-
-
-def _resnet50(num_classes: int) -> nn.Module:
-    return _ResNet(_Bottleneck, num_classes, expansion=4, layers=[3, 4, 6, 3])
-
-
-def _vgg11(num_classes: int) -> nn.Module:
-    return _VGG(num_classes, (1, 1, 2, 2, 2))
-
-
-def _vgg13(num_classes: int) -> nn.Module:
-    return _VGG(num_classes, (2, 2, 2, 2, 2))
-
-
-def _vgg16(num_classes: int) -> nn.Module:
-    return _VGG(num_classes, (2, 2, 3, 3, 3))
-
-
-def _vgg19(num_classes: int) -> nn.Module:
-    return _VGG(num_classes, (2, 2, 4, 4, 4))
-
-
 def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
     """Train EEG classification models and generate corresponding images and tables."""
     RUNTIME_DIR.mkdir(exist_ok=True, parents=True)
@@ -729,19 +668,21 @@ def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
     models_base_1d = {
         "lenet": _Lenet,
         "alexnet": _Alexnet,
-        "vgg11": _vgg11,
-        "vgg13": _vgg13,
-        "vgg16": _vgg16,
-        "vgg19": _vgg19,
-        "resnet18": _resnet18,
-        "resnet34": _resnet34,
-        "resnet50": _resnet50,
-        "resnet101": _resnet101,
-        "resnet152": _resnet152,
-        "densenet121": _densenet121,
-        "densenet161": _densenet161,
-        "densenet169": _densenet169,
-        "densenet201": _densenet201,
+        "vgg11": partial(_VGG, block_depths=(1, 1, 2, 2, 2)),
+        "vgg13": partial(_VGG, block_depths=(2, 2, 2, 2, 2)),
+        "vgg16": partial(_VGG, block_depths=(2, 2, 3, 3, 3)),
+        "vgg19": partial(_VGG, block_depths=(2, 2, 4, 4, 4)),
+        "resnet18": partial(_ResNet, _BasicBlock, expansion=1, layers=[2, 2, 2, 2]),
+        "resnet34": partial(_ResNet, _BasicBlock, expansion=1, layers=[3, 4, 6, 3]),
+        "resnet50": partial(_ResNet, _Bottleneck, expansion=4, layers=[3, 4, 6, 3]),
+        "resnet101": partial(_ResNet, _Bottleneck, expansion=4, layers=[3, 4, 23, 3]),
+        "resnet152": partial(_ResNet, _Bottleneck, expansion=4, layers=[3, 8, 36, 3]),
+        "densenet121": partial(_DenseNet, (6, 12, 24, 16)),
+        "densenet161": partial(
+            _DenseNet, (6, 12, 36, 24), growth_rate=48, num_init_features=96
+        ),
+        "densenet169": partial(_DenseNet, (6, 12, 32, 32)),
+        "densenet201": partial(_DenseNet, (6, 12, 48, 32)),
     }
     if smoke:
         models_base_1d = {"alexnet": _Alexnet}
@@ -800,49 +741,16 @@ def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
                     optimizer.zero_grad()
                     loss.backward()
                     optimizer.step()
-                loss_validation_sum = 0
-                num_predictions_correct = 0
-                num_predictions = 0
-                model.eval()
-                with torch.no_grad():
-                    for batch_data, batch_target in validation_dataloader:
-                        data = batch_data.to(device)
-                        target = batch_target.to(device)
-                        output = model(data)
-                        prediction = output.argmax(dim=1)
-                        num_predictions_correct += int(
-                            (prediction == target).sum().item()
-                        )
-                        num_predictions += output.shape[0]
-                        loss = cross_entropy_loss(output, target)
-                        loss_validation_sum += loss.item()
-                accuracy_validation = _accuracy(
-                    num_predictions_correct, num_predictions
-                )
+                accuracy_validation = _accuracy(model, validation_dataloader, device)
                 if accuracy_validation > accuracy_validation_best:
                     accuracy_validation_best = accuracy_validation
                     torch.save(model.state_dict(), model_file_name)
             model.load_state_dict(torch.load(model_file_name, weights_only=True))
-            loss_test_sum = 0
-            num_predictions_correct = 0
-            num_predictions = 0
-            model.eval()
-            with torch.no_grad():
-                for batch_data, batch_target in dataloader_test:
-                    data = batch_data.to(device)
-                    target = batch_target.to(device)
-                    output = model(data)
-                    prediction = output.argmax(dim=1)
-                    num_predictions_correct += int((prediction == target).sum().item())
-                    num_predictions += output.shape[0]
-                    loss = cross_entropy_loss(output, target)
-                    loss_test_sum += loss.item()
-            accuracy_test = _accuracy(num_predictions_correct, num_predictions)
             accuracy_test_array[model_module_name_index, model_base_name_index] = (
-                accuracy_test
+                _accuracy(model, dataloader_test, device)
             )
             if smoke and model_name != "alexnet-cnn-one-layer":
-                (RUNTIME_DIR / f"{model_name}.pt").unlink()
+                model_file_name.unlink()
     styler = pd.DataFrame(
         accuracy_test_array,
         index=[
