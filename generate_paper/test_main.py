@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import torch
 from manuscript import check_pdf
 
 import generate_paper
@@ -15,7 +16,7 @@ if TYPE_CHECKING:
 
 
 _EXPECTED_MS_PDF_SHA256 = (
-    "d16183a513fef03691f51c57c6d38c9d276490431c74b21b62a3cf51490fae43"
+    "6ea5ebf2f163003382f70ab4ee4dcbac47e20307395e0d316a94fe9438812268"
 )
 
 
@@ -31,3 +32,16 @@ def test_manuscript_pdf_should_match_the_expected_sha256_digest(
     check_pdf(
         lambda: generate_paper.main(smoke=True), tmp_path, pdf, _EXPECTED_MS_PDF_SHA256
     )
+
+
+def test_signal_image_should_map_each_sample_to_one_inverted_pixel() -> None:
+    """The maximum must reach the top row without wrapping to the bottom."""
+    signals = torch.tensor(
+        [
+            [[-1885.0, -902.0, 81.0, 1064.0, 2047.0]],
+            [[2047.0, 1064.0, 81.0, -902.0, -1885.0]],
+        ]
+    )
+    diagonal = 255 * torch.eye(5)
+    expected = torch.stack([diagonal.flip(0), diagonal]).unsqueeze(1)
+    torch.testing.assert_close(generate_paper.signal_image(signals), expected)

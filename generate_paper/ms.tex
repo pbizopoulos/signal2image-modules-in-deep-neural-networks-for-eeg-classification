@@ -144,13 +144,13 @@ each one with $4097$ samples (23.5 seconds).
 The dataset is annotated into five classes with $100$ signals for
 each class (in parenthesis the shortened class names used in
 Fig.~\ref{fig:highleveloverview} and~\ref{fig:signal2imageoutputs}):
-\begin{enumerate}
+\begin{itemize}
   \item healthy patient while having his eyes open (Open),
   \item healthy patient while having his eyes closed (Closed),
   \item patient with tumor taken from healthy area (Healthy),
   \item patient with tumor taken from tumor area (Tumor),
   \item patient while having seizure activity (Epilepsy)
-\end{enumerate}
+\end{itemize}
 
 For the purposes of this paper we use a variation of the
 database\footnote{\url{https://archive.ics.uci.edu/ml/datasets/Epileptic+Seizure+Recognition}}
@@ -159,36 +159,30 @@ each, resulting in a balanced dataset that consists of $11500$ EEG signals.
 
 \begin{figure}[!t]
   \centering
-  \begin{tikzpicture}[]
-    \node[] at (-4.5,
-    0){\includegraphics[scale=0.2,angle=90]{\FILEPATH/signal-epilepsy.png}};
-    \node[align=left] at (-4.2, 0) {$x_i$};
-    \draw[dashed,->] (-4, 0) -- (-3.8, 0);
-    \node[draw, minimum height=2.55cm] at (-3.5, 0) {$m$};
-    \draw[dashed,->] (-3.2, 0) -- (-3, 0);
-    \node[] at (-1.7,
-    0){\includegraphics[scale=0.41,angle=90]{\FILEPATH/cnn-epilepsy.png}};
-    \draw[dashed,->] (-0.4, 0) -- (-0.2, 0);
-    \node[draw, minimum height=2.55cm] at (0.1, 0) {$b_{d}$};
-    \draw[dashed,->] (0.4, 0) -- (0.6, 0);
-    \node[align=left] at (0.8, 0) {$\hat{y_i}$};
-    \node[minimum width=0.5cm, minimum height=0.5cm] at (1.67, 1.1)
-    {\footnotesize Open 0.1\%};
-    \node[minimum width=0.5cm, minimum height=0.5cm] at (1.74, 0.55)
-    {\footnotesize Closed 0.2\%};
-    \node[minimum width=0.5cm, minimum height=0.5cm] at (1.78, 0)
-    {\footnotesize Healthy 0.9\%};
-    \node[minimum width=0.5cm, minimum height=0.5cm] at (1.8, -0.55)
-    {\footnotesize Tumor 34.7\%};
-    \node[minimum width=0.5cm, minimum height=0.5cm] at (1.9, -1.1)
-    {\footnotesize Epilepsy 64.1\%};
-  \end{tikzpicture}
+  \begin{adjustbox}{max width=\linewidth}
+    \begin{tikzpicture}[]
+      \node[] at (-5.1,
+      0){\includegraphics[scale=0.2,angle=90]{\FILEPATH/signal-epilepsy.png}};
+      \node[align=left] at (-4.2, 0) {$x_i$};
+      \draw[dashed,->] (-4, 0) -- (-3.8, 0);
+      \node[draw, minimum height=2.55cm] at (-3.5, 0) {$m$};
+      \draw[dashed,->] (-3.2, 0) -- (-3, 0);
+      \node[] at (-1.7,
+      0){\includegraphics[scale=0.41,angle=90]{\FILEPATH/cnn-epilepsy.png}};
+      \draw[dashed,->] (-0.4, 0) -- (-0.2, 0);
+      \node[draw, minimum height=2.55cm] at (0.1, 0) {$b_{d}$};
+      \draw[dashed,->] (0.4, 0) -- (0.6, 0);
+      \node[align=left] at (0.8, 0) {$\hat{y_i}$};
+      \node[anchor=west,align=left,font=\footnotesize] at (1.05,0)
+      {\input{\FILEPATH/predictions.tex}};
+    \end{tikzpicture}
+  \end{adjustbox}
   \caption{High level overview of a feed-forward pass of the combined methods.
     $x_i$ is the input, $m$ is the Signal2Image module, $b_{d}$ is
     the 1D or 2D architecture `base model' for $d=1,2$ respectively
     and $\hat{y_i}$ is the predicted output.
-    The names of the classes are depicted at the right along with the
-    predictions for this example signal.
+    The values on the right are the class probabilities for the example
+    signal from the one-layer CNN paired with AlexNet.
     The image between $m$ and $b_{d}$ depicts the output of the one
     layer CNN Signal2Image module, while the `signal as image' and
     spectrogram have intermediate images as those depicted at the
@@ -373,8 +367,8 @@ second, third and fourth row of Fig.~\ref{fig:signal2imageoutputs}.
   \end{subfigure}
   \caption{Visualizations of the original signals and the outputs of
     the S2Is for each class.
-    The x, y-axis of the first row are in \SI{}{\micro{} V} and time
-    samples respectively.
+    In the first row, the horizontal axis shows sample number and the
+    vertical axis shows amplitude in \si{\micro\volt}.
     The x, y-axis of the rest of the subfigures denote spatial
     information, since we do not inform the `base model' the concept
     of time along the x-axis or the concept of frequency along the y-axis.

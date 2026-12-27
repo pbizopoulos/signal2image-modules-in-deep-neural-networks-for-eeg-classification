@@ -22,7 +22,6 @@ inputs.flake-conventions.lib.mkPythonPackage {
     python.pkgs.matplotlib
     python.pkgs.numpy
     python.pkgs.pandas
-    python.pkgs.pillow
     python.pkgs.scipy
     python.pkgs.torch
     python.pkgs.torchvision

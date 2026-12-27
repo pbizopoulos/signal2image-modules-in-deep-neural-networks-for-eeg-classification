@@ -7,20 +7,21 @@ from __future__ import annotations
 import os
 from functools import partial
 from pathlib import Path
-from typing import cast, override
+from typing import TYPE_CHECKING, cast, override
 
-import numpy as np
 import pandas as pd
 import torch
 from manuscript import compile_pdf
 from matplotlib import pyplot as plt
-from PIL import Image
 from scipy.signal import spectrogram
 from torch import nn
 from torch.nn import functional
 from torch.optim import Adam
 from torch.utils.data import DataLoader, TensorDataset
 from torchvision import models
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 RUNTIME_DIR = Path(
     os.environ.get(
@@ -33,6 +34,15 @@ RUNTIME_DIR = Path(
     )
 )
 _PARENT_PATH = Path(__file__).resolve().parent
+_CLASSES = (
+    ("epilepsy", "Epilepsy"),
+    ("tumor-area", "Tumor"),
+    ("healthy-area", "Healthy"),
+    ("eyes-closed", "Closed"),
+    ("eyes-open", "Open"),
+)
+_SIGNAL_MIN = -1885
+_SIGNAL_MAX = 2047
 
 
 def _accuracy(
@@ -213,14 +223,17 @@ class _CNNOneLayer(nn.Module):
         self.conv = nn.Conv1d(1, 8, 3, padding=2)
         self.model_base = _replace_last_layer(num_classes, model_base, model_name)
 
+    def image(self, signal: torch.Tensor) -> torch.Tensor:
+        """Return the feature map passed to the image classifier."""
+        return functional.interpolate(
+            self.conv(signal).unsqueeze(1), signal.shape[-1], mode="bilinear"
+        )
+
     @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
-        out = self.conv(signal)
-        out.unsqueeze_(1)
-        out = functional.interpolate(out, signal.shape[-1], mode="bilinear")
-        out = torch.cat((out, out, out), 1)
-        output: torch.Tensor = cast("torch.Tensor", self.model_base(out))
-        return output
+        return cast(
+            "torch.Tensor", self.model_base(self.image(signal).expand(-1, 3, -1, -1))
+        )
 
 
 class _CNNTwoLayers(nn.Module):
@@ -239,12 +252,10 @@ class _CNNTwoLayers(nn.Module):
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
         out = functional.relu(self.conv1(signal))
         out = functional.max_pool1d(out, 2)
-        out = self.conv2(out)
-        out.unsqueeze_(1)
-        out = functional.interpolate(out, signal.shape[-1], mode="bilinear")
-        out = torch.cat((out, out, out), 1)
-        output: torch.Tensor = cast("torch.Tensor", self.model_base(out))
-        return output
+        out = functional.interpolate(
+            self.conv2(out).unsqueeze(1), signal.shape[-1], mode="bilinear"
+        )
+        return cast("torch.Tensor", self.model_base(out.expand(-1, 3, -1, -1)))
 
 
 class _DenseLayer(nn.Module):
@@ -492,15 +503,13 @@ class _ResNet(nn.Module):
         return output
 
 
-def _signal_image(signal: torch.Tensor, minimum: int, maximum: int) -> torch.Tensor:
-    """Rasterize each signal in the batch using one pixel per time step."""
+def signal_image(signal: torch.Tensor) -> torch.Tensor:
+    """Map EEG values to inverted pixel rows, including both amplitude endpoints."""
     batch, _, length = signal.shape
-    levels = (length * (signal[:, 0] - minimum) / (maximum - minimum)).floor().long()
-    image = torch.zeros(batch, 1, length, length, device=signal.device)
-    samples = torch.arange(batch, device=signal.device)[:, None]
-    columns = torch.arange(length, device=signal.device)
-    image[samples, 0, length - 1 - levels, columns] = 255
-    return image
+    levels = (signal - _SIGNAL_MIN) * (length - 1) / (_SIGNAL_MAX - _SIGNAL_MIN)
+    rows = (length - 1 - levels).round().long().clamp(0, length - 1)
+    image = signal.new_zeros((batch, 1, length, length))
+    return image.scatter_(2, rows.unsqueeze(2), 255)
 
 
 def _spectrogram(signal: torch.Tensor) -> torch.Tensor:
@@ -513,73 +522,66 @@ def _spectrogram(signal: torch.Tensor) -> torch.Tensor:
         nfft=64,
         mode="magnitude",
     )
-    return torch.from_numpy(magnitudes)
+    return functional.interpolate(
+        torch.from_numpy(magnitudes), signal.shape[-1], mode="bilinear"
+    ).to(signal.device)
 
 
-class _SignalAsImage(nn.Module):
+class _ImageClassifier(nn.Module):
     def __init__(
         self,
-        num_classes: int,
-        model_base: nn.Module,
-        model_name: str,
-        signals_all_max: int,
-        signals_all_min: int,
-    ) -> None:
-        super().__init__()
-        self.signals_all_max = signals_all_max
-        self.signals_all_min = signals_all_min
-        self.model_base = _replace_last_layer(num_classes, model_base, model_name)
-
-    @override
-    def forward(self, signal: torch.Tensor) -> torch.Tensor:
-        out = _signal_image(signal, self.signals_all_min, self.signals_all_max)
-        out = torch.cat((out, out, out), 1)
-        return cast("torch.Tensor", self.model_base(out))
-
-
-class _Spectrogram(nn.Module):
-    def __init__(
-        self,
+        transform: Callable[[torch.Tensor], torch.Tensor],
         num_classes: int,
         model_base: nn.Module,
         model_name: str,
     ) -> None:
         super().__init__()
+        self.transform = transform
         self.model_base = _replace_last_layer(num_classes, model_base, model_name)
 
     @override
     def forward(self, signal: torch.Tensor) -> torch.Tensor:
-        out = functional.interpolate(
-            _spectrogram(signal), signal.shape[-1], mode="bilinear"
-        ).to(signal.device)
-        out = torch.cat((out, out, out), 1)
-        return cast("torch.Tensor", self.model_base(out))
+        image = self.transform(signal).expand(-1, 3, -1, -1)
+        return cast("torch.Tensor", self.model_base(image))
 
 
-class _UCIEpilepsy(TensorDataset):
-    def __init__(
-        self,
-        num_samples: int,
-        train_validation_test: str,
-    ) -> None:
-        data_file_name_path = _PARENT_PATH / "data.csv"
-        dataset = pd.read_csv(data_file_name_path.as_posix())
-        dataset = dataset[:num_samples]
-        signals_all = dataset.drop(columns=["Unnamed: 0", "y"])
-        classes_all = dataset["y"]
-        last_train_index = int(signals_all.shape[0] * 0.76)
-        last_validation_index = int(signals_all.shape[0] * 0.88)
-        rows = {
-            "train": slice(last_train_index),
-            "validation": slice(last_train_index, last_validation_index),
-            "test": slice(last_validation_index, None),
-        }[train_validation_test]
-        super().__init__(
-            torch.tensor(
-                signals_all.iloc[rows].to_numpy(), dtype=torch.float
-            ).unsqueeze(1),
-            torch.tensor(classes_all.iloc[rows].to_numpy()) - 1,
-        )
+@torch.inference_mode()
+def _save_examples(
+    model: _CNNOneLayer, signals: torch.Tensor, labels: torch.Tensor
+) -> None:
+    """Use one real example per CSV label for the plots and the prediction panel."""
+    model.cpu().eval()
+    examples = torch.stack(
+        [signals[torch.where(labels == i)[0][-1]] for i in range(len(_CLASSES))]
+    )
+    maps = {
+        "signal-as-image": signal_image(examples),
+        "spectrogram": _spectrogram(examples),
+        "cnn": model.image(examples),
+    }
+    for index, (filename, _) in enumerate(_CLASSES):
+        fig, ax = plt.subplots()
+        ax.plot(examples[index, 0], linewidth=4, color="k")
+        ax.set_axis_off()
+        ax.set_xlim(0, signals.shape[-1] - 1)
+        ax.set_ylim(-1000, 1000)
+        fig.savefig(RUNTIME_DIR / f"signal-{filename}.png")
+        plt.close(fig)
+        for prefix, images in maps.items():
+            plt.imsave(
+                RUNTIME_DIR / f"{prefix}-{filename}.png",
+                images[index, 0].numpy(),
+                cmap="gray",
+            )
+
+    probabilities = model(examples[:1]).softmax(dim=1)[0].tolist()
+    rows = [
+        rf"{label} {100 * probability:.1f}\%"
+        for (_, label), probability in zip(_CLASSES, probabilities, strict=True)
+    ]
+    (RUNTIME_DIR / "predictions.tex").write_text(
+        r"\\[5pt]".join(reversed(rows)), encoding="utf-8"
+    )
 
 
 class _VGG(nn.Module):
@@ -633,37 +635,35 @@ class _VGG(nn.Module):
         return output
 
 
-def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
+def main(*, smoke: bool = False) -> None:  # noqa: C901, PLR0915
     """Train EEG classification models and generate corresponding images and tables."""
     RUNTIME_DIR.mkdir(exist_ok=True, parents=True)
     if smoke:
         torch.set_num_threads(1)
-        num_samples = 10
-        num_epochs = 1
-    else:
-        num_samples = 11500
-        num_epochs = 100
+    num_epochs = 1 if smoke else 100
     torch.backends.cudnn.benchmark = False
     torch.backends.cudnn.deterministic = True
     torch.manual_seed(0)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    num_classes = 5
-    batch_size = 20
-    signals_all_max = 2047
-    signals_all_min = -1885
-    uci_epilepsy_train = _UCIEpilepsy(num_samples, "train")
-    uci_epilepsy_validation = _UCIEpilepsy(num_samples, "validation")
-    uci_epilepsy_test = _UCIEpilepsy(num_samples, "test")
-    dataloader_train = DataLoader(
-        dataset=uci_epilepsy_train,
-        batch_size=batch_size,
-        shuffle=True,
-    )
-    validation_dataloader = DataLoader(
-        dataset=uci_epilepsy_validation,
-        batch_size=batch_size,
-    )
-    dataloader_test = DataLoader(dataset=uci_epilepsy_test, batch_size=batch_size)
+    num_classes = len(_CLASSES)
+    dataset = pd.read_csv(_PARENT_PATH / "data.csv")
+    signals = torch.tensor(
+        dataset.drop(columns=["Unnamed: 0", "y"]).to_numpy(), dtype=torch.float
+    ).unsqueeze(1)
+    labels = torch.tensor(dataset["y"].to_numpy()) - 1
+    count = 10 if smoke else len(labels)
+    train_end = int(count * 0.76)
+    validation_end = int(count * 0.88)
+
+    def loader(
+        start: int, stop: int, *, shuffle: bool = False
+    ) -> DataLoader[tuple[torch.Tensor, ...]]:
+        split = TensorDataset(signals[start:stop], labels[start:stop])
+        return DataLoader(split, batch_size=20, shuffle=shuffle)
+
+    dataloader_train = loader(0, train_end, shuffle=True)
+    validation_dataloader = loader(train_end, validation_end)
+    dataloader_test = loader(validation_end, count)
     cross_entropy_loss = nn.CrossEntropyLoss()
     models_base_1d = {
         "lenet": _Lenet,
@@ -686,48 +686,29 @@ def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
     }
     if smoke:
         models_base_1d = {"alexnet": _Alexnet}
-    accuracy_test_array = np.zeros((5, len(models_base_1d)))
-    for model_base_name_index, (model_base_name, model_1d) in enumerate(
-        models_base_1d.items()
-    ):
-        model_2d = (
-            _LeNet2D
-            if model_base_name == "lenet"
-            else partial(models.get_model, model_base_name)
-        )
-        for model_module_name_index, model_module_name in enumerate(
-            ["1D", "signal-as-image", "spectrogram", "cnn-one-layer", "cnn-two-layers"],
-        ):
-            model_name = f"{model_base_name}-{model_module_name}"
-            if model_module_name == "1D":
-                model = model_1d(num_classes)
-            elif model_module_name == "signal-as-image":
-                model = _SignalAsImage(
-                    num_classes,
-                    model_2d(),
-                    model_name,
-                    signals_all_max,
-                    signals_all_min,
-                )
-            elif model_module_name == "spectrogram":
-                model = _Spectrogram(
-                    num_classes,
-                    model_2d(),
-                    model_name,
-                )
-            elif model_module_name == "cnn-one-layer":
-                model = _CNNOneLayer(
-                    num_classes,
-                    model_2d(),
-                    model_name,
-                )
-            else:
-                model = _CNNTwoLayers(
-                    num_classes,
-                    model_2d(),
-                    model_name,
-                )
-            model = model.to(device)
+    methods = (
+        ("1D", "1D", None),
+        (
+            "signal-as-image",
+            "2D, signal as image",
+            partial(_ImageClassifier, signal_image),
+        ),
+        ("spectrogram", "2D, spectrogram", partial(_ImageClassifier, _spectrogram)),
+        ("cnn-one-layer", "2D, one layer CNN", _CNNOneLayer),
+        ("cnn-two-layers", "2D, two layer CNN", _CNNTwoLayers),
+    )
+    results = {}
+    for name, model_1d in models_base_1d.items():
+        model_2d = _LeNet2D if name == "lenet" else partial(models.get_model, name)
+        results[name] = []
+        for method, _, transform in methods:
+            model_name = f"{name}-{method}"
+            model = (
+                model_1d(num_classes)
+                if transform is None
+                else transform(num_classes, model_2d(), model_name)
+            )
+            model.to(device)
             optimizer = Adam(model.parameters())
             model_file_name = RUNTIME_DIR / f"{model_name}.pt"
             accuracy_validation_best = -1.0
@@ -746,82 +727,15 @@ def main(*, smoke: bool = False) -> None:  # noqa: C901,PLR0912,PLR0915
                     accuracy_validation_best = accuracy_validation
                     torch.save(model.state_dict(), model_file_name)
             model.load_state_dict(torch.load(model_file_name, weights_only=True))
-            accuracy_test_array[model_module_name_index, model_base_name_index] = (
-                _accuracy(model, dataloader_test, device)
-            )
-            if smoke and model_name != "alexnet-cnn-one-layer":
+            results[name].append(_accuracy(model, dataloader_test, device))
+            if name == "alexnet" and isinstance(model, _CNNOneLayer):
+                _save_examples(model, signals, labels)
+            elif smoke:
                 model_file_name.unlink()
-    styler = pd.DataFrame(
-        accuracy_test_array,
-        index=[
-            "1D",
-            "2D, signal as image",
-            "2D, spectrogram",
-            "2D, one layer CNN",
-            "2D, two layer CNN",
-        ],
-        columns=list(models_base_1d),
-    ).style
+    styler = pd.DataFrame(results, index=[title for _, title, _ in methods]).style
     styler.format(precision=1)
     styler.highlight_max(props="bfseries: ;")
     styler.to_latex(RUNTIME_DIR / "results.tex", hrules=True)
-    dataset = pd.read_csv(_PARENT_PATH / "data.csv")
-    signals_all = torch.tensor(
-        dataset.drop(columns=["Unnamed: 0", "y"]).to_numpy(), dtype=torch.float
-    )
-    classes_all = torch.tensor(dataset["y"].to_numpy()) - 1
-    class_names = ["eyes-open", "eyes-closed", "healthy-area", "tumor-area", "epilepsy"]
-    figure_model = _CNNOneLayer(num_classes, models.alexnet(), "alexnet-cnn-one-layer")
-    figure_model.load_state_dict(
-        torch.load(
-            RUNTIME_DIR / "alexnet-cnn-one-layer.pt",
-            map_location="cpu",
-            weights_only=True,
-        ),
-    )
-    for class_index, class_name in enumerate(class_names):
-        signal_index = (classes_all == class_index).nonzero()[-1]
-        plt.figure()
-        plt.plot(signals_all[signal_index].squeeze(), linewidth=4, color="k")
-        plt.axis("off")
-        plt.xlim((0, signals_all.shape[-1] - 1))
-        plt.ylim((-1000, 1000))
-        plt.savefig(RUNTIME_DIR / f"signal-{class_name}.png")
-        plt.close()
-        signal = signals_all[signal_index]
-        data = _signal_image(signal.unsqueeze(0), -1000, 1000)[0, 0]
-        plt.figure()
-        plt.imsave(
-            RUNTIME_DIR / f"signal-as-image-{class_name}.png",
-            data,
-            cmap="gray",
-        )
-        plt.close()
-        spectrogram_array = _spectrogram(signal).numpy()
-        data = np.array(
-            Image.fromarray(spectrogram_array[0]).resize(
-                (signals_all.shape[-1], signals_all.shape[-1]),
-                resample=Image.Resampling.LANCZOS,
-            ),
-        )
-        plt.figure()
-        plt.imsave(
-            RUNTIME_DIR / f"spectrogram-{class_name}.png",
-            data,
-            cmap="gray",
-        )
-        plt.close()
-        with torch.inference_mode():
-            features = figure_model.conv(signals_all[signal_index].unsqueeze(0))[0]
-        data = np.array(
-            Image.fromarray(features.numpy()).resize(
-                (signals_all.shape[-1], signals_all.shape[-1]),
-                resample=Image.Resampling.LANCZOS,
-            ),
-        )
-        plt.figure()
-        plt.imsave(RUNTIME_DIR / f"cnn-{class_name}.png", data, cmap="gray")
-        plt.close()
     compile_pdf(_PARENT_PATH, RUNTIME_DIR)
 
 
